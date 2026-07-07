@@ -120,6 +120,114 @@ function MiniChart({data,color,label,unit=""}){
   );
 }
 
+// ── Pantalla pública de solo lectura para el paciente (vía link con token) ──
+function PatientPublicView({ token }) {
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState("");
+  const [diaMenu, setDiaMenu] = useState("Lunes");
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await fetch(`/.netlify/functions/paciente-publico?token=${encodeURIComponent(token)}`);
+        const d = await res.json();
+        if (!res.ok) { setErr(d.error || "No se pudo cargar la información."); return; }
+        setData(d);
+      } catch { setErr("Error de conexión."); }
+    })();
+  }, [token]);
+
+  if (err) return (
+    <div style={{minHeight:"100vh",background:"#fafaf7",display:"flex",alignItems:"center",justifyContent:"center",padding:"2rem"}}>
+      <Card><div style={{fontSize:14,color:CORAL}}>⚠️ {err}</div></Card>
+    </div>
+  );
+  if (!data) return (
+    <div style={{minHeight:"100vh",background:"#fafaf7",display:"flex",alignItems:"center",justifyContent:"center"}}>
+      <div style={{fontSize:13,color:"#aaa"}}>Cargando tu información...</div>
+    </div>
+  );
+
+  const { paciente: pac, consultas } = data;
+  const imcV = +calcImc(pac.peso, pac.altura);
+  const [imcLbl, imcColor] = imcInfo(imcV);
+  const objetivos = Array.isArray(pac.objetivo) ? pac.objetivo : [];
+  const menu = pac.menu && Object.keys(pac.menu).length ? pac.menu : MENU0;
+
+  const buildEvo = (campo) => {
+    const pts = [];
+    if (pac[campo]) pts.push({ fecha: pac.fecha_registro?.slice(0,10)?.split("-").reverse().join("/"), valor: pac[campo] });
+    [...consultas].reverse().forEach(c => { if (c[campo]) pts.push({ fecha: c.fecha?.split("-").reverse().join("/"), valor: c[campo] }); });
+    return pts;
+  };
+
+  return (
+    <div style={{minHeight:"100vh",background:"#fafaf7",position:"relative",overflow:"hidden"}}>
+      <VegBg/>
+      <div style={{position:"relative",zIndex:1,maxWidth:640,margin:"0 auto",padding:"2rem 1.25rem"}}>
+        <div style={{textAlign:"center",marginBottom:20}}><AppLogo full/></div>
+        <Card style={{marginBottom:16,textAlign:"center"}}>
+          <div style={{fontSize:20,fontWeight:700,color:TEAL_D}}>Hola, {pac.nombre} 👋</div>
+          <div style={{fontSize:13,color:"#888",marginTop:4}}>Este es tu espacio de seguimiento nutricional</div>
+        </Card>
+
+        <Card style={{marginBottom:16}}>
+          <div style={{fontWeight:600,fontSize:14,marginBottom:12,color:TEAL_D}}>⚖️ Tu composición corporal</div>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(130px,1fr))",gap:12}}>
+            {[{label:"Peso",val:pac.peso,unit:"kg",color:PURPLE,ref:`IMC: ${imcV||"—"} ${imcLbl?`— ${imcLbl}`:""}`},{label:"% Grasa corporal",val:pac.grasa_corporal,unit:"%",color:CORAL},{label:"% Masa muscular",val:pac.masa_muscular,unit:"%",color:GREEN},{label:"TMB",val:pac.tmb,unit:"kcal",color:BLUE}].map(m=>(
+              <div key={m.label} style={{padding:"12px",background:GRAY,borderRadius:10}}>
+                <div style={{fontSize:11,color:"#888",marginBottom:4}}>{m.label}</div>
+                <div style={{fontSize:20,fontWeight:700,color:m.color}}>{m.val||"—"}<span style={{fontSize:11,color:"#aaa",marginLeft:2}}>{m.val?m.unit:""}</span></div>
+                {m.ref&&<div style={{fontSize:10,color:"#bbb",marginTop:4}}>{m.ref}</div>}
+              </div>
+            ))}
+          </div>
+          {objetivos.length>0&&<div style={{display:"flex",flexWrap:"wrap",gap:6,marginTop:12}}>{objetivos.map(o=><span key={o} style={{padding:"4px 10px",background:TEAL_L,color:TEAL_D,fontSize:11,borderRadius:99}}>{o}</span>)}</div>}
+        </Card>
+
+        <Card style={{marginBottom:16}}>
+          <div style={{fontWeight:600,fontSize:14,marginBottom:12,color:TEAL_D}}>📈 Tu evolución</div>
+          <div style={{display:"flex",flexDirection:"column",gap:16}}>
+            {[{campo:"peso",label:"Peso",unit:"kg",color:PURPLE},{campo:"grasa_corporal",label:"% Grasa corporal",unit:"%",color:CORAL},{campo:"masa_muscular",label:"% Masa muscular",unit:"%",color:GREEN}].map(({campo,label,unit,color})=>(
+              <MiniChart key={campo} data={buildEvo(campo)} color={color} label={label} unit={unit}/>
+            ))}
+          </div>
+        </Card>
+
+        <Card style={{marginBottom:16}}>
+          <div style={{fontWeight:600,fontSize:14,marginBottom:10,color:TEAL_D}}>🥗 Tu plan semanal</div>
+          <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:12}}>
+            {DIAS.map(d=><button key={d} onClick={()=>setDiaMenu(d)} style={{padding:"5px 10px",borderRadius:7,border:diaMenu===d?"none":"0.5px solid #ddd",background:diaMenu===d?TEAL:"#fff",color:diaMenu===d?"#fff":"#555",fontSize:12,cursor:"pointer"}}>{d}</button>)}
+          </div>
+          {COMIDAS.map(c=>{
+            const val=menu[diaMenu]?.[c]||"";
+            return(
+              <div key={c} style={{padding:"10px 12px",background:GRAY,borderRadius:8,marginBottom:8}}>
+                <div style={{fontSize:12,color:"#888",marginBottom:3}}>{CI[c]}</div>
+                <div style={{fontSize:13,color:val?"#333":"#bbb",fontStyle:val?"normal":"italic"}}>{val||"Sin comida registrada"}</div>
+              </div>
+            );
+          })}
+        </Card>
+
+        {consultas.filter(c=>c.notas).length>0&&(
+          <Card>
+            <div style={{fontWeight:600,fontSize:14,marginBottom:10,color:TEAL_D}}>📝 Indicaciones recientes</div>
+            {consultas.filter(c=>c.notas).slice(0,5).map((c,i)=>(
+              <div key={i} style={{padding:"10px 12px",background:TEAL_L,borderRadius:8,marginBottom:8}}>
+                <div style={{fontSize:11,color:TEAL_D,fontWeight:600}}>{c.fecha?.split("-").reverse().join("/")}</div>
+                <div style={{fontSize:13,color:TEAL_D,marginTop:4,lineHeight:1.6}}>{c.notas}</div>
+              </div>
+            ))}
+          </Card>
+        )}
+
+        <div style={{textAlign:"center",fontSize:10,color:"#bbb",marginTop:16}}>{AVISO}</div>
+      </div>
+    </div>
+  );
+}
+
 // ── Pantalla de login / registro profesional ──
 function AuthScreen({ onVolver }) {
   const [modo, setModo] = useState("login"); // login | signup
@@ -565,6 +673,10 @@ export default function App(){
 
   const logout=async()=>{ await supabase.auth.signOut(); setPac(null);setScreen("inicio"); };
 
+  // ── Vista pública para el paciente (link con ?paciente=token) ──
+  const publicToken = new URLSearchParams(window.location.search).get("paciente");
+  if (publicToken) return <PatientPublicView token={publicToken} />;
+
   // ── INICIO ──
   if(screen==="inicio")return(
     <div style={{minHeight:"100vh",background:"#fafaf7",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"2rem 1rem",position:"relative",overflow:"hidden"}}>
@@ -753,6 +865,10 @@ export default function App(){
         </div>
         <div style={{display:"flex",flexDirection:"column",gap:5,paddingTop:8,position:"relative",zIndex:1}}>
           <button onClick={exportPDF} style={{width:"100%",padding:"6px 10px",fontSize:11,color:"#fff",background:BLUE,border:"none",borderRadius:7,cursor:"pointer"}}>📄 Exportar PDF</button>
+          <button onClick={()=>{
+            const link=`${window.location.origin}/?paciente=${pac.token_publico}`;
+            navigator.clipboard.writeText(link).then(()=>alert("✅ Link copiado. Enviáselo al paciente por WhatsApp o email:\n\n"+link)).catch(()=>alert("Copiá este link manualmente:\n\n"+link));
+          }} style={{width:"100%",padding:"6px 10px",fontSize:11,color:"#fff",background:PURPLE,border:"none",borderRadius:7,cursor:"pointer"}}>🔗 Compartir con paciente</button>
           <button onClick={()=>{
             const objArr=Array.isArray(pac.objetivo)?pac.objetivo:pac.objetivo?[pac.objetivo]:[];
             setForm({...BLANK,...pac,fechaNac:pac.fecha_nac||"",peso:String(pac.peso||""),altura:String(pac.altura||""),grasa_corporal:String(pac.grasa_corporal||""),masa_muscular:String(pac.masa_muscular||""),grasa_visceral:String(pac.grasa_visceral||""),tmb:String(pac.tmb||""),objetivo:objArr,objetivoOtro:pac.objetivo_otro||""});
